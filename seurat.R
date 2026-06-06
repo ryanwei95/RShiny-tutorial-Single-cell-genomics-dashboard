@@ -6,7 +6,7 @@ library(Seurat)
 library(patchwork)
 
 # Load the PBMC dataset
-pbmc.data <- Read10X(data.dir = r"(C:\Users\Oscar Wright\Documents\youtube\RShiny_dashboard\pbmc3k_filtered_gene_bc_matrices\filtered_gene_bc_matrices\hg19)")
+pbmc.data <- Read10X(data.dir = file.path("filtered_gene_bc_matrices", "hg19"))
 
 # Initialize the Seurat object with the raw (non-normalized data).
 pbmc <- CreateSeuratObject(counts = pbmc.data, project = "pbmc3k", min.cells = 3, min.features = 200)
@@ -31,6 +31,7 @@ names(new.cluster.ids) <- levels(pbmc)
 pbmc <- RenameIdents(pbmc, new.cluster.ids)
 pbmc$celltype <- Idents(pbmc)
 
+DimPlot(pbmc)
 
 # Randomly assign cells: Age, Sex, sampleID
 set.seed(123) # for reproducibility
@@ -42,4 +43,4 @@ pbmc$sex <- sex
 pbmc$age <- age
 pbmc$sampleID <- sampleID
 
-saveRDS(pbmc, file = r"(C:\Users\Oscar Wright\Documents\youtube\RShiny_dashboard\seurat_object.rds)")
+saveRDS(pbmc, file = "pbmc.rds")

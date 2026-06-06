@@ -1,171 +1,329 @@
+source("global.R")
 
-source('global.R')
-
-ui <- dashboardPage(
-    dashboardHeader(title = "scRNAseq Analysis"),
-    dashboardSidebar(
-        tags$head(
-        tags$style(HTML(".skin-blue .main-header .sidebar-toggle {display: none;}"))
-        ),
-        sidebarMenu(id='tab',
-            useShinyjs(),
-            menuItem("Home Page", tabName = "home", icon = icon("list")),
-            menuItem("scRNAseq Analyzer", tabName = "input", icon = icon("edit")),
-            conditionalPanel(condition = "input.tab == 'input'",
-                div(
-                    fileInput("file", "Upload File", multiple=TRUE, accept=c('.rds')),
-                    actionButton("reset", "Reset", icon = icon("undo"), style = "color: #fff; background-color: #dc3545; width: 87.25%"),
-                    actionButton("run", "Run", icon = icon("play"), style = "color: #fff; background-color: #28a745; width: 87.25%")
-                    )
-                )
+ui <- shinydashboard::dashboardPage(
+  skin = "blue",
+  shinydashboard::dashboardHeader(title = "scRNA-seq Explorer"),
+  shinydashboard::dashboardSidebar(
+    shinyjs::useShinyjs(),
+    shinydashboard::sidebarMenu(
+      id = "sidebar_tab",
+      shinydashboard::menuItem("Load Data", tabName = "load", icon = shiny::icon("upload")),
+      shinydashboard::menuItem("Overview", tabName = "overview", icon = shiny::icon("dashboard")),
+      shinydashboard::menuItem("Quality Control", tabName = "qc", icon = shiny::icon("heartbeat")),
+      shinydashboard::menuItem("UMAP", tabName = "umap", icon = shiny::icon("braille")),
+      shinydashboard::menuItem("Gene Expression", tabName = "genes", icon = shiny::icon("line-chart")),
+      shinydashboard::menuItem("Metadata", tabName = "metadata", icon = shiny::icon("table"))
+    ),
+    shiny::hr(),
+    shiny::div(
+      class = "sidebar-controls",
+      shiny::fileInput("file", "Upload Seurat RDS", multiple = FALSE, accept = ".rds"),
+      shiny::actionButton("run", "Load dataset", icon = shiny::icon("play"), class = "btn-success"),
+      shiny::actionButton("reset", "Reset", icon = shiny::icon("undo"), class = "btn-danger"),
+      shiny::helpText("Maximum upload size: 500 MiB")
+    )
+  ),
+  shinydashboard::dashboardBody(
+    shiny::tags$head(
+      shiny::tags$style(shiny::HTML("
+        .content-wrapper, .right-side { background-color: #f4f7f9; }
+        .sidebar-controls { padding: 0 12px; }
+        .sidebar-controls .btn { width: 100%; margin-bottom: 8px; }
+        .box { border-radius: 4px; }
+        .plot-note { color: #667; margin-bottom: 12px; }
+      "))
+    ),
+    shinybusy::add_busy_spinner(spin = "fading-circle"),
+    shinydashboard::tabItems(
+      shinydashboard::tabItem(
+        tabName = "load",
+        shiny::fluidRow(
+          shinydashboard::box(
+            width = 12, title = "Load a processed Seurat object", status = "primary", solidHeader = TRUE,
+            shiny::h4("Interactive single-cell exploration without rerunning preprocessing"),
+            shiny::p("Upload an RDS file containing a Seurat object with a UMAP reduction."),
+            shiny::p("After loading, use the sidebar pages to inspect dataset composition, QC metrics, metadata, and gene expression."),
+            shiny::tags$ul(
+              shiny::tags$li("Continuous metadata such as nCount_RNA, nFeature_RNA, percent.mt, and age use continuous color scales."),
+              shiny::tags$li("Categorical metadata such as cell type, sample, or treatment use discrete color scales."),
+              shiny::tags$li("Plots and metadata can be downloaded for figures and downstream analysis.")
+            )
+          )
         )
-    ), 
-    dashboardBody(
-            tabItems(
-                tabItem(tabName = "input", # tabItem refers to tab in sidebar (not main panel)
-                tabsetPanel(id = 'main_tabs',
-                    tabPanel("Instructions",
-                            includeMarkdown("./markdown/instructions.md")
-                            )
-                        )
-                    ),
-                tabItem(tabName = "home",
-                tags$h1(HTML("<u>Welcome to The scRNAseq Suerat analysis RShiny app</u>")),
-                )
-                )
-            )         
+      ),
+      shinydashboard::tabItem(
+        tabName = "overview",
+        shiny::fluidRow(
+          shinydashboard::valueBoxOutput("cell_count_box", width = 4),
+          shinydashboard::valueBoxOutput("feature_count_box", width = 4),
+          shinydashboard::valueBoxOutput("metadata_count_box", width = 4)
+        ),
+        shiny::fluidRow(
+          shinydashboard::box(
+            width = 5, title = "Dataset summary", status = "primary", solidHeader = TRUE,
+            shiny::tableOutput("dataset_summary")
+          ),
+          shinydashboard::box(
+            width = 7, title = "Cell composition", status = "primary", solidHeader = TRUE,
+            shiny::selectInput("composition_group", "Group cells by", choices = NULL),
+            shiny::plotOutput("composition_plot", height = 360),
+            shiny::downloadButton("download_composition", "Download composition plot")
+          )
+        )
+      ),
+      shinydashboard::tabItem(
+        tabName = "qc",
+        shiny::fluidRow(
+          shinydashboard::box(
+            width = 3, title = "QC controls", status = "primary", solidHeader = TRUE,
+            shiny::selectInput("qc_metric", "Numeric QC metric", choices = NULL),
+            shiny::selectInput("qc_group", "Group violin plot by", choices = NULL),
+            shiny::downloadButton("download_qc", "Download QC plot")
+          ),
+          shinydashboard::box(
+            width = 9, title = "QC distribution", status = "primary", solidHeader = TRUE,
+            shiny::p(class = "plot-note", "Select no grouping for a histogram, or a metadata field for grouped violin plots."),
+            shiny::plotOutput("qc_plot", height = 520)
+          )
+        )
+      ),
+      shinydashboard::tabItem(
+        tabName = "umap",
+        shiny::fluidRow(
+          shinydashboard::box(
+            width = 3, title = "UMAP controls", status = "primary", solidHeader = TRUE,
+            shiny::selectizeInput("metadata_col", "Color cells by", choices = NULL),
+            shiny::sliderInput("umap_point_size", "Point size", min = 0.1, max = 2, value = 0.6, step = 0.1),
+            shiny::sliderInput("umap_alpha", "Point opacity", min = 0.1, max = 1, value = 0.8, step = 0.1),
+            shiny::downloadButton("download_umap", "Download UMAP")
+          ),
+          shinydashboard::box(
+            width = 9, title = "Metadata UMAP", status = "primary", solidHeader = TRUE,
+            shiny::plotOutput("umap_plot", height = 620)
+          )
+        )
+      ),
+      shinydashboard::tabItem(
+        tabName = "genes",
+        shiny::fluidRow(
+          shinydashboard::box(
+            width = 3, title = "Gene controls", status = "primary", solidHeader = TRUE,
+            shiny::selectizeInput("gene", "Gene", choices = NULL, options = list(placeholder = "Search for a gene")),
+            shiny::selectInput("gene_group", "Compare expression by", choices = NULL),
+            shiny::sliderInput("gene_point_size", "Point size", min = 0.1, max = 2, value = 0.6, step = 0.1),
+            shiny::sliderInput("gene_alpha", "Point opacity", min = 0.1, max = 1, value = 0.8, step = 0.1),
+            shiny::downloadButton("download_feature_plot", "Download feature plot"),
+            shiny::downloadButton("download_gene_violin", "Download comparison plot")
+          ),
+          shinydashboard::box(
+            width = 9, title = "Gene expression", status = "primary", solidHeader = TRUE,
+            shiny::tabsetPanel(
+              shiny::tabPanel("Expression UMAP", shiny::plotOutput("feature_plot", height = 620)),
+              shiny::tabPanel("Group comparison", shiny::plotOutput("gene_violin_plot", height = 620))
+            )
+          )
+        )
+      ),
+      shinydashboard::tabItem(
+        tabName = "metadata",
+        shiny::fluidRow(
+          shinydashboard::box(
+            width = 12, title = "Cell metadata", status = "primary", solidHeader = TRUE,
+            shiny::downloadButton("download_metadata", "Download metadata CSV"),
+            shiny::br(), shiny::br(),
+            DT::DTOutput("metadata_table")
+          )
+        )
+      )
+    )
+  )
 )
 
 server <- function(input, output, session) {
-    options(shiny.maxRequestSize=300*1024^2)
+  options(shiny.maxRequestSize = 500 * 1024^2)
 
-    values <- reactiveValues()
+  seurat_obj <- shiny::reactiveVal(NULL)
+  shinyjs::disable("run")
 
-    # Disable Run by default
+  shiny::observe({
+    if (is.null(input$file)) shinyjs::disable("run") else shinyjs::enable("run")
+  })
+
+  shiny::observeEvent(input$run, {
+    shiny::req(input$file)
     shinyjs::disable("run")
+    shinybusy::show_modal_spinner(text = "Loading and validating Seurat object...")
 
-    observe({
-    if(is.null(input$file) != TRUE) {
-        shinyjs::enable("run")
-    } else {
-        shinyjs::disable("run")
+    result <- tryCatch(
+      load_seurat_obj(input$file$datapath),
+      error = function(e) e
+    )
+
+    shinybusy::remove_modal_spinner()
+    shinyjs::enable("run")
+
+    if (inherits(result, "error")) {
+      shiny::showModal(shiny::modalDialog(
+        title = "Unable to load dataset",
+        conditionMessage(result),
+        easyClose = TRUE
+      ))
+      return()
     }
-    })
 
-    observeEvent(input$run, {
-        shinyjs::disable("run")
+    seurat_obj(result)
+    metadata <- result[[]]
+    numeric_columns <- names(metadata)[vapply(metadata, is.numeric, logical(1))]
+    categorical_columns <- get_categorical_metadata(result)
+    default_metadata <- if ("celltype" %in% names(metadata)) "celltype" else names(metadata)[1]
+    default_qc <- if ("nCount_RNA" %in% numeric_columns) "nCount_RNA" else numeric_columns[1]
 
-        # Clear tabs before 'Run' is ran another time
-        removeTab("main_tabs", "UMAP")
-        removeTab("main_tabs", "Gene Expression")
+    shiny::updateSelectizeInput(
+      session, "metadata_col",
+      choices = get_metadata_choices(result),
+      selected = default_metadata,
+      server = TRUE
+    )
+    shiny::updateSelectizeInput(
+      session, "gene",
+      choices = rownames(result),
+      selected = rownames(result)[1],
+      server = TRUE
+    )
+    shiny::updateSelectInput(session, "qc_metric", choices = numeric_columns, selected = default_qc)
+    shiny::updateSelectInput(
+      session, "qc_group",
+      choices = c("No grouping" = "", categorical_columns),
+      selected = if ("celltype" %in% categorical_columns) "celltype" else ""
+    )
+    shiny::updateSelectInput(
+      session, "composition_group",
+      choices = categorical_columns,
+      selected = if ("celltype" %in% categorical_columns) "celltype" else categorical_columns[1]
+    )
+    shiny::updateSelectInput(
+      session, "gene_group",
+      choices = categorical_columns,
+      selected = if ("celltype" %in% categorical_columns) "celltype" else categorical_columns[1]
+    )
+    shinydashboard::updateTabItems(session, "sidebar_tab", "overview")
+    shiny::showNotification("Dataset loaded successfully.", type = "message")
+  })
 
-        show_modal_spinner(text = "Preparing plots...")
+  shiny::observeEvent(input$reset, {
+    seurat_obj(NULL)
+    shinyjs::reset("file")
+    shinyjs::disable("run")
+    shinydashboard::updateTabItems(session, "sidebar_tab", "load")
+  })
 
-        obj <- load_seurat_obj(input$file$datapath)
-        if (is.vector(obj)){
-            showModal(modalDialog(
-                title = "Error with file",
-                HTML("<h5>There is an error with the file you uploaded. See below for more details.</h5><br>",
-                    paste(unlist(obj), collapse = "<br><br>"))
-            ))
-            shinyjs::enable("run")
+  output$cell_count_box <- shinydashboard::renderValueBox({
+    obj <- shiny::req(seurat_obj())
+    shinydashboard::valueBox(scales::comma(ncol(obj)), "Cells", icon = shiny::icon("circle"), color = "aqua")
+  })
 
-        } else {
-            
-            output$umap <- renderPlot({
-                if (!is.null(input$metadata_col)) {
-                    create_metadata_UMAP(obj, input$metadata_col)
-                }
-            })
+  output$feature_count_box <- shinydashboard::renderValueBox({
+    obj <- shiny::req(seurat_obj())
+    shinydashboard::valueBox(scales::comma(nrow(obj)), "Features", icon = shiny::icon("list"), color = "green")
+  })
 
-            output$featurePlot <- renderPlot({
-                if (!is.null(input$gene)) {
-                    create_feature_plot(obj, input$gene)
-                }
-            })
+  output$metadata_count_box <- shinydashboard::renderValueBox({
+    obj <- shiny::req(seurat_obj())
+    shinydashboard::valueBox(ncol(obj[[]]), "Metadata columns", icon = shiny::icon("table"), color = "yellow")
+  })
 
-            output$downloadFeaturePlot <- downloadHandler(
-                filename = function(){
-                    paste0(input$gene, '_feature_plot', '.png')
-                },
-                content = function(file){
-                    plot <- create_feature_plot(obj, input$gene)
-                    ggsave(filename=file, width = 10, height = 5, type = "cairo")
-                }
-            )
-            output$download_umap <- downloadHandler(
-                filename = function(){
-                    paste0(input$metadata_col, '_UMAP', '.png')
-                },
-                content = function(file){
-                    plot <- create_metadata_UMAP(obj, input$metadata_col)
-                    ggsave(filename=file, width = 10, height = 5, type = "cairo")
-                }
-            )
+  output$dataset_summary <- shiny::renderTable({
+    dataset_summary(shiny::req(seurat_obj()))
+  }, striped = TRUE, bordered = TRUE, spacing = "s")
 
-            insertTab(
-                inputId = "main_tabs",
-                tabPanel(
-                    "UMAP",
-                    fluidRow(
-                    column(
-                        width = 8,
-                        plotOutput(outputId = 'umap'),
-                        downloadButton("download_umap", "Download UMAP")
-                    ),
-                    column(
-                        width = 4,
-                        selectizeInput("metadata_col", 
-                            "Metadata Column", 
-                            colnames(obj@meta.data)
-                        )
-                    )
-                    ),
-                    style = "height: 90%; width: 95%; padding-top: 5%;"
-                ),
-                select = TRUE
-            )
-            insertTab(
-                inputId = "main_tabs",
-                tabPanel(
-                    "Gene Expression",
-                    fluidRow(
-                    column(
-                        width = 8,
-                        plotOutput(outputId = 'featurePlot'),
-                        downloadButton("downloadFeaturePlot", "Download Feature Plot")
-                    ),
-                    column(
-                        width = 4,
-                        selectizeInput("gene", 
-                            "Genes", 
-                            rownames(obj)
-                        )
-                    )
-                    ),
-                    style = "height: 90%; width: 95%; padding-top: 5%;"
-                )
-            )
+  composition_plot <- shiny::reactive({
+    obj <- shiny::req(seurat_obj())
+    group <- shiny::req(input$composition_group)
+    metadata <- get_metadata(obj)
+    counts <- as.data.frame(table(metadata[[group]]), stringsAsFactors = FALSE)
+    names(counts) <- c("group", "cells")
 
-            remove_modal_spinner()
-            shinyjs::enable("run")
-            
-        }
-    })
+    ggplot2::ggplot(counts, ggplot2::aes(x = stats::reorder(group, cells), y = cells, fill = group)) +
+      ggplot2::geom_col(show.legend = FALSE) +
+      ggplot2::coord_flip() +
+      ggplot2::scale_y_continuous(labels = scales::comma) +
+      ggplot2::labs(title = paste("Cell composition by", group), x = group, y = "Cells") +
+      ggplot2::theme_minimal(base_size = 13) +
+      ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"))
+  })
 
-    # Clear all sidebar inputs when 'Reset' button is clicked
-    observeEvent(input$reset, {
-        shinyjs::reset("file")
-        removeTab("main_tabs", "UMAP")
-        removeTab("main_tabs", "Gene Expression")
-        shinyjs::disable("run")
-    })
+  output$composition_plot <- shiny::renderPlot(composition_plot())
 
+  qc_plot <- shiny::reactive({
+    create_qc_plot(
+      shiny::req(seurat_obj()),
+      shiny::req(input$qc_metric),
+      input$qc_group
+    )
+  })
+
+  output$qc_plot <- shiny::renderPlot(qc_plot())
+
+  umap_plot <- shiny::reactive({
+    create_metadata_umap(
+      shiny::req(seurat_obj()),
+      shiny::req(input$metadata_col),
+      input$umap_point_size,
+      input$umap_alpha
+    )
+  })
+
+  output$umap_plot <- shiny::renderPlot(umap_plot())
+
+  feature_plot <- shiny::reactive({
+    create_feature_plot(
+      shiny::req(seurat_obj()),
+      shiny::req(input$gene),
+      input$gene_point_size,
+      input$gene_alpha
+    )
+  })
+
+  output$feature_plot <- shiny::renderPlot(feature_plot())
+
+  gene_violin_plot <- shiny::reactive({
+    create_gene_violin(
+      shiny::req(seurat_obj()),
+      shiny::req(input$gene),
+      shiny::req(input$gene_group)
+    )
+  })
+
+  output$gene_violin_plot <- shiny::renderPlot(gene_violin_plot())
+
+  output$metadata_table <- DT::renderDT({
+    DT::datatable(
+      get_metadata(shiny::req(seurat_obj())),
+      rownames = FALSE,
+      filter = "top",
+      options = list(pageLength = 15, scrollX = TRUE)
+    )
+  })
+
+  save_plot_download <- function(plot_reactive, filename_prefix) {
+    shiny::downloadHandler(
+      filename = function() paste0(filename_prefix(), "_", Sys.Date(), ".png"),
+      content = function(file) {
+        ggplot2::ggsave(file, plot = plot_reactive(), width = 10, height = 7, dpi = 300)
+      }
+    )
+  }
+
+  output$download_umap <- save_plot_download(umap_plot, function() paste0(input$metadata_col, "_UMAP"))
+  output$download_feature_plot <- save_plot_download(feature_plot, function() paste0(input$gene, "_feature_plot"))
+  output$download_gene_violin <- save_plot_download(gene_violin_plot, function() paste0(input$gene, "_by_", input$gene_group))
+  output$download_qc <- save_plot_download(qc_plot, function() paste0(input$qc_metric, "_QC"))
+  output$download_composition <- save_plot_download(composition_plot, function() paste0(input$composition_group, "_composition"))
+
+  output$download_metadata <- shiny::downloadHandler(
+    filename = function() paste0("cell_metadata_", Sys.Date(), ".csv"),
+    content = function(file) write.csv(get_metadata(shiny::req(seurat_obj())), file, row.names = FALSE)
+  )
 }
 
-shinyApp(ui, server)
-
-
-# By default, Shiny limits file uploads to 5MB per file. You can modify this limit by using the shiny.maxRequestSize option. For example, adding options(shiny.maxRequestSize=30*1024^2) to the top of server.R would increase the limit to 30MB.
-
-# shinyjs lets you perform common useful JavaScript operations in Shiny applications without having to know any JavaScript
+shiny::shinyApp(ui, server)

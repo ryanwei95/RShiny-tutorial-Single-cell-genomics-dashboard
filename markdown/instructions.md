@@ -1,6 +1,10 @@
 ### How to use this app
 
-- Upload a Seurat object using **Upload file**
-- Press the ```Run``` button to run the analysis.
-  - 2 tabs will appear with data that you can explore
-- Press the ```Reset``` button to clear input files and remove all tabs.
+1. Upload an RDS file containing a processed Seurat object.
+2. Select **Load dataset**.
+3. Use **Overview** to inspect dataset dimensions and cell composition.
+4. Use **Quality Control** to inspect numeric metadata such as `nCount_RNA`,
+   `nFeature_RNA`, and `percent.mt`.
+5. Use **UMAP** to color cells by continuous or categorical metadata.
+6. Use **Gene Expression** to inspect expression on UMAP and compare groups.
+7. Use **Metadata** to search, filter, and download cell-level annotations.
