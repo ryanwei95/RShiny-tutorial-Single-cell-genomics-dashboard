@@ -7,8 +7,8 @@ datasets stored as Seurat objects.
 
 - Dataset overview and cell-composition plots
 - QC histograms and grouped violin plots
-- UMAP coloring by categorical or continuous metadata
-- Gene-expression UMAPs and grouped expression comparisons
+- Embedding plots using any available two-dimensional reduction
+- Assay-aware gene-expression plots and grouped expression comparisons
 - Searchable, filterable cell-metadata table
 - Publication-resolution PNG and metadata CSV downloads
 
@@ -29,5 +29,6 @@ Start the app from the project directory:
 shiny::runApp(".")
 ```
 
-Upload an RDS file containing a Seurat object with a UMAP reduction. The
+Upload an RDS file containing a Seurat object with at least one reduction that
+has two or more dimensions. Select the assay and reduction inside the app. The
 included `seurat.R` script shows how the example `pbmc.rds` object was created.

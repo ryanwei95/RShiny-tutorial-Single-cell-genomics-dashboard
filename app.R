@@ -10,7 +10,7 @@ ui <- shinydashboard::dashboardPage(
       shinydashboard::menuItem("Load Data", tabName = "load", icon = shiny::icon("upload")),
       shinydashboard::menuItem("Overview", tabName = "overview", icon = shiny::icon("dashboard")),
       shinydashboard::menuItem("Quality Control", tabName = "qc", icon = shiny::icon("heartbeat")),
-      shinydashboard::menuItem("UMAP", tabName = "umap", icon = shiny::icon("braille")),
+      shinydashboard::menuItem("Embedding", tabName = "embedding", icon = shiny::icon("braille")),
       shinydashboard::menuItem("Gene Expression", tabName = "genes", icon = shiny::icon("line-chart")),
       shinydashboard::menuItem("Metadata", tabName = "metadata", icon = shiny::icon("table"))
     ),
@@ -41,7 +41,7 @@ ui <- shinydashboard::dashboardPage(
           shinydashboard::box(
             width = 12, title = "Load a processed Seurat object", status = "primary", solidHeader = TRUE,
             shiny::h4("Interactive single-cell exploration without rerunning preprocessing"),
-            shiny::p("Upload an RDS file containing a Seurat object with a UMAP reduction."),
+            shiny::p("Upload an RDS file containing a Seurat object with at least one two-dimensional reduction."),
             shiny::p("After loading, use the sidebar pages to inspect dataset composition, QC metrics, metadata, and gene expression."),
             shiny::tags$ul(
               shiny::tags$li("Continuous metadata such as nCount_RNA, nFeature_RNA, percent.mt, and age use continuous color scales."),
@@ -88,18 +88,19 @@ ui <- shinydashboard::dashboardPage(
         )
       ),
       shinydashboard::tabItem(
-        tabName = "umap",
+        tabName = "embedding",
         shiny::fluidRow(
           shinydashboard::box(
-            width = 3, title = "UMAP controls", status = "primary", solidHeader = TRUE,
+            width = 3, title = "Embedding controls", status = "primary", solidHeader = TRUE,
+            shiny::selectInput("reduction", "Dimensional reduction", choices = NULL),
             shiny::selectizeInput("metadata_col", "Color cells by", choices = NULL),
-            shiny::sliderInput("umap_point_size", "Point size", min = 0.1, max = 2, value = 0.6, step = 0.1),
-            shiny::sliderInput("umap_alpha", "Point opacity", min = 0.1, max = 1, value = 0.8, step = 0.1),
-            shiny::downloadButton("download_umap", "Download UMAP")
+            shiny::sliderInput("embedding_point_size", "Point size", min = 0.1, max = 2, value = 0.6, step = 0.1),
+            shiny::sliderInput("embedding_alpha", "Point opacity", min = 0.1, max = 1, value = 0.8, step = 0.1),
+            shiny::downloadButton("download_embedding", "Download embedding plot")
           ),
           shinydashboard::box(
-            width = 9, title = "Metadata UMAP", status = "primary", solidHeader = TRUE,
-            shiny::plotOutput("umap_plot", height = 620)
+            width = 9, title = "Metadata embedding", status = "primary", solidHeader = TRUE,
+            shiny::plotOutput("embedding_plot", height = 620)
           )
         )
       ),
@@ -108,6 +109,8 @@ ui <- shinydashboard::dashboardPage(
         shiny::fluidRow(
           shinydashboard::box(
             width = 3, title = "Gene controls", status = "primary", solidHeader = TRUE,
+            shiny::selectInput("assay", "Assay", choices = NULL),
+            shiny::selectInput("gene_reduction", "Dimensional reduction", choices = NULL),
             shiny::selectizeInput("gene", "Gene", choices = NULL, options = list(placeholder = "Search for a gene")),
             shiny::selectInput("gene_group", "Compare expression by", choices = NULL),
             shiny::sliderInput("gene_point_size", "Point size", min = 0.1, max = 2, value = 0.6, step = 0.1),
@@ -118,7 +121,7 @@ ui <- shinydashboard::dashboardPage(
           shinydashboard::box(
             width = 9, title = "Gene expression", status = "primary", solidHeader = TRUE,
             shiny::tabsetPanel(
-              shiny::tabPanel("Expression UMAP", shiny::plotOutput("feature_plot", height = 620)),
+              shiny::tabPanel("Expression embedding", shiny::plotOutput("feature_plot", height = 620)),
               shiny::tabPanel("Group comparison", shiny::plotOutput("gene_violin_plot", height = 620))
             )
           )
@@ -177,6 +180,8 @@ server <- function(input, output, session) {
     categorical_columns <- get_categorical_metadata(result)
     default_metadata <- if ("celltype" %in% names(metadata)) "celltype" else names(metadata)[1]
     default_qc <- if ("nCount_RNA" %in% numeric_columns) "nCount_RNA" else numeric_columns[1]
+    default_reduction <- get_default_reduction(result)
+    default_assay <- Seurat::DefaultAssay(result)
 
     shiny::updateSelectizeInput(
       session, "metadata_col",
@@ -184,10 +189,25 @@ server <- function(input, output, session) {
       selected = default_metadata,
       server = TRUE
     )
+    shiny::updateSelectInput(
+      session, "reduction",
+      choices = get_compatible_reductions(result),
+      selected = default_reduction
+    )
+    shiny::updateSelectInput(
+      session, "gene_reduction",
+      choices = get_compatible_reductions(result),
+      selected = default_reduction
+    )
+    shiny::updateSelectInput(
+      session, "assay",
+      choices = names(result@assays),
+      selected = default_assay
+    )
     shiny::updateSelectizeInput(
       session, "gene",
-      choices = rownames(result),
-      selected = rownames(result)[1],
+      choices = get_assay_features(result, default_assay),
+      selected = get_assay_features(result, default_assay)[1],
       server = TRUE
     )
     shiny::updateSelectInput(session, "qc_metric", choices = numeric_columns, selected = default_qc)
@@ -209,6 +229,18 @@ server <- function(input, output, session) {
     shinydashboard::updateTabItems(session, "sidebar_tab", "overview")
     shiny::showNotification("Dataset loaded successfully.", type = "message")
   })
+
+  shiny::observeEvent(input$assay, {
+    obj <- shiny::req(seurat_obj())
+    assay <- shiny::req(input$assay)
+    features <- get_assay_features(obj, assay)
+    shiny::updateSelectizeInput(
+      session, "gene",
+      choices = features,
+      selected = features[1],
+      server = TRUE
+    )
+  }, ignoreInit = TRUE)
 
   shiny::observeEvent(input$reset, {
     seurat_obj(NULL)
@@ -264,21 +296,24 @@ server <- function(input, output, session) {
 
   output$qc_plot <- shiny::renderPlot(qc_plot())
 
-  umap_plot <- shiny::reactive({
-    create_metadata_umap(
+  embedding_plot <- shiny::reactive({
+    create_metadata_reduction_plot(
       shiny::req(seurat_obj()),
       shiny::req(input$metadata_col),
-      input$umap_point_size,
-      input$umap_alpha
+      shiny::req(input$reduction),
+      input$embedding_point_size,
+      input$embedding_alpha
     )
   })
 
-  output$umap_plot <- shiny::renderPlot(umap_plot())
+  output$embedding_plot <- shiny::renderPlot(embedding_plot())
 
   feature_plot <- shiny::reactive({
     create_feature_plot(
       shiny::req(seurat_obj()),
       shiny::req(input$gene),
+      shiny::req(input$assay),
+      shiny::req(input$gene_reduction),
       input$gene_point_size,
       input$gene_alpha
     )
@@ -290,6 +325,7 @@ server <- function(input, output, session) {
     create_gene_violin(
       shiny::req(seurat_obj()),
       shiny::req(input$gene),
+      shiny::req(input$assay),
       shiny::req(input$gene_group)
     )
   })
@@ -314,7 +350,7 @@ server <- function(input, output, session) {
     )
   }
 
-  output$download_umap <- save_plot_download(umap_plot, function() paste0(input$metadata_col, "_UMAP"))
+  output$download_embedding <- save_plot_download(embedding_plot, function() paste0(input$metadata_col, "_", input$reduction))
   output$download_feature_plot <- save_plot_download(feature_plot, function() paste0(input$gene, "_feature_plot"))
   output$download_gene_violin <- save_plot_download(gene_violin_plot, function() paste0(input$gene, "_by_", input$gene_group))
   output$download_qc <- save_plot_download(qc_plot, function() paste0(input$qc_metric, "_QC"))
